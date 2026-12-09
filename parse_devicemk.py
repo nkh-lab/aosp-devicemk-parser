@@ -47,10 +47,13 @@ def parse():
     device_mk = get_device_mk()
 
     if device_mk != "":
-        board_config_mk = get_board_config_mk()
+        predefined_mks = get_predefined_mks()
 
         files_to_parse.append(device_mk)
-        files_to_parse.append(board_config_mk)
+
+        for m in predefined_mks:
+            if is_file_in_work(m, files_to_parse, files) == False:
+                files_to_parse.append(m)
 
         while len(files_to_parse):
             f = files_to_parse.pop(0)
@@ -80,8 +83,9 @@ def get_device_mk():
     return os.popen("find device -name {target_product}.mk".format(**locals())).read().rstrip()
 
 
-def get_board_config_mk():
-    board_config = "BoardConfig.mk"
+def get_predefined_mks()-> list[str]:
+    predefined_mks_names = ("AndroidBoard.mk", "AndroidProducts.mk", "BoardConfig.mk",)
+    predefined_mks = []
 
     product_device = utils.get_build_var("PRODUCT_DEVICE")
 
@@ -92,11 +96,14 @@ def get_board_config_mk():
         product_device_folders = os.popen(
             "find vendor -name {product_device}".format(**locals())).read().rstrip()
 
-    for d in product_device_folders.splitlines():
-        board_config = d + "/" + board_config
-        if os.path.exists(board_config):
-            return board_config
-    return board_config
+    for m in predefined_mks_names:
+        board_config = m
+        for d in product_device_folders.splitlines():
+            board_config = d + "/" + board_config
+            if os.path.exists(board_config):
+                predefined_mks.append(board_config)
+                break
+    return predefined_mks
 
 
 def time_spent_report(start_time):
