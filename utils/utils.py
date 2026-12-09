@@ -20,7 +20,7 @@ def get_build_var(name):
     if cached_value is None:
         with open(os.devnull, 'w') as DEVNULL:
             value = subprocess.check_output(
-                ["soong_ui", "--dumpvar-mode", name], text=True, stderr=DEVNULL).rstrip()
+                ["get_build_var", name], text=True, stderr=DEVNULL).rstrip()
         get_build_var.dict[name] = value
         # Debug
         #print("name: {name}, value: {value}".format(**locals()))
