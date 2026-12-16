@@ -9,7 +9,8 @@ def filter(pattern, text):
     ret = ""
 
     for p in pattern.split():
-        re_p = re.compile("(" + p.replace("%", ".*") + ")")
+        # Make treats % as a wildcard, everything else is literal
+        re_p = re.compile("(" + re.escape(p).replace("%", ".*") + ")")
 
         while True:
             res = re_p.search(text)
@@ -34,7 +35,7 @@ def filter_out(pattern, text):
     #print("text:    {text}".format(**locals()))
 
     for p in pattern.split():
-        re_p = re.compile("(" + p.replace("%", ".*") + ")")
+        re_p = re.compile("(" + re.escape(p).replace("%", ".*") + ")")
 
         while True:
             res = re_p.search(text)

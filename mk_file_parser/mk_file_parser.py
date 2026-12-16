@@ -3,6 +3,7 @@ import re
 
 from mk_functions import gnu_functions
 from mk_functions import google_functions
+from mk_functions import google_math_functions
 from utils import utils
 from utils import elog
 
@@ -16,8 +17,10 @@ class MkFileInclude:
 
     PATTERN_TYPE = [
         # Keep order!
-        [r"-include (.*)",                               TYPE_INCLUDE_IF_EXIST],
-        [r"include (.*)",                                TYPE_INCLUDE],
+        # "include"/"-include" must start the line, otherwise flag arguments
+        # with an "-I" prefix (e.g. "-I/usr/include") are taken for includes.
+        [r"^\s*-include (.*)",                           TYPE_INCLUDE_IF_EXIST],
+        [r"^\s*include (.*)",                            TYPE_INCLUDE],
         [r"\$\(call inherit-product,(.*)\)",             TYPE_INHERIT],
         [r"\$\(call inherit-product-if-exists,(.*)\)",   TYPE_INHERIT_IF_EXISTS]
     ]
@@ -224,37 +227,93 @@ class MkFileParser:
         return line
 
     def _resolve_make_functions(self, line):
-        p_function = re.compile(r"\$\(([a-z-]*) (.*),(.*)\)")
+        # Resolves a two arguments make functions and custom functions:
+        #   $(filter a,b)
+        #   $(call some-function,arg1,arg2)
+        # Only the supported ones are resolved, everything else is left as is
+        # and a warning is reported for unknown custom functions.
+        # Function arguments are resolved first, so nested calls like
+        #   $(call math_gt_or_eq,$(call math_max,1,2),3)
+        # are supported.
+
+        p_function = re.compile(r"\$\(([a-z-]+) ")
+        resolved = ""
+        pos = 0
 
         while True:
-            res = p_function.search(line)
+            res = p_function.search(line, pos)
 
-            if res is not None:
-                found_match = res.group(0)
-                function = res.group(1)
-                arg1 = res.group(2)
-                arg2 = res.group(3)
+            if res is None:
+                return resolved + line[pos:]
 
-                function = function.replace("-", "_")
+            resolved = resolved + line[pos:res.start()]
 
-                # TODO: Add option to load module with implemented custom functions
-                if function != "call":
-                    ret = getattr(gnu_functions, function)(arg1, arg2)
-                    line = line.replace(found_match, ret)
-                else:
-                    try:
-                        ret = getattr(google_functions,
-                                      arg1.replace("-", "_"))(arg2)
-                        line = line.replace(found_match, ret)
-                    except:
-                        elog.w(
-                            "Custom function: \"{arg1}\" not specified!".format(**locals()))
+            args_end = self._find_matching_paren(line, res.end())
 
-                break
-            else:
-                break
+            if args_end is None:
+                # No closing parenthesis, nothing to resolve
+                return resolved + line[res.start():]
 
-        return line
+            # Resolve nested calls in arguments first
+            args = self._resolve_make_functions(line[res.end():args_end])
+
+            resolved = resolved + self._call_function(res.group(1), args)
+            pos = args_end + 1
+
+    def _find_matching_paren(self, line, start):
+        # Returns a position of the parenthesis matching the one that opens
+        # right before "start", or None if it is not found.
+        depth = 1
+
+        for pos in range(start, len(line)):
+            if line[pos] == "(":
+                depth = depth + 1
+            elif line[pos] == ")":
+                depth = depth - 1
+                if depth == 0:
+                    return pos
+
+        return None
+
+    def _call_function(self, name, args):
+        # Calls a two arguments make function or a custom one.
+        # Arguments are passed as they are comma separated, for example:
+        #   "filter", "test1,test1"
+        #   "call", "some-function,arg1,arg2"
+        if name.strip() == "call":
+            return self._call_custom_function(args)
+
+        function = getattr(gnu_functions, name.replace("-", "_"), None)
+
+        if function is None:
+            # Not implemented, leave the function call as is
+            return "$({name} {args})".format(**locals())
+
+        arg1, _, arg2 = args.partition(",")
+
+        return function(arg1, arg2)
+
+    def _call_custom_function(self, func_args):
+        # Resolves custom function call, where "func_args" is everything
+        # between "$(call " and ")" — a comma separated function name and
+        # arguments, for example:
+        #   "inherit-product,device/generic/car/car.mk"
+        #   "is-board-platform-in-list,PLATFORM1 PLATFORM2"
+        #   "is-platform-sdk-version-at-least,31"
+        name, _, args = func_args.partition(",")
+
+        name = name.strip().replace("-", "_")
+
+        for module in (google_functions, google_math_functions):
+            function = getattr(module, name, None)
+
+            if function is not None:
+                return function(args.strip())
+
+        # Not implemented, leave the call as is
+        elog.w("Custom function: \"{name}\" not specified!".format(**locals()))
+
+        return "$(call {func_args})".format(**locals())
 
     def _intellisense_include_path(self, found_include):
         includes = []
